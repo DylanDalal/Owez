@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { sumDiscounts } from "@owez/shared";
 import type { Bill, ParsedReceipt, PaymentMethods } from "@owez/shared";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
@@ -142,8 +143,11 @@ function NewTabInner() {
           subtotalCents: receipt.parsed.subtotalCents,
           taxCents: receipt.parsed.taxCents,
           tipCents: receipt.parsed.tipCents,
-          ...(receipt.parsed.discountCents
-            ? { discountCents: receipt.parsed.discountCents }
+          ...(receipt.parsed.discounts
+            ? {
+                discountCents: sumDiscounts(receipt.parsed.discounts),
+                discounts: receipt.parsed.discounts,
+              }
             : {}),
           totalCents: receipt.parsed.totalCents,
           paymentMethods,

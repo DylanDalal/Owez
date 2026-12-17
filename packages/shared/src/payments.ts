@@ -59,19 +59,19 @@ export function cashAppLink(opts: {
 /**
  * Zelle link: the same URL bank apps encode in their Zelle QR codes. It opens
  * Zelle's own page, where the payer picks their bank (remembered next time) and
- * is sent on to that bank with the recipient and amount attached.
+ * is sent on to that bank with the recipient attached.
  *
  * The format is undocumented. It was read from the validation code on
  * enroll.zellepay.com in December 2026: `data` is base64 JSON, unknown fields
- * are rejected, name is 1-50 chars, note is at most 200, and amount is a
- * string with exactly two decimals. How much gets prefilled is up to the bank.
+ * are rejected and name is 1-50 chars. It also accepts amount, currency and
+ * note, but we leave those out: banks read this themselves, one ignored the
+ * amount and another called the code invalid. Even this may only open the bank
+ * app, so always show the payer the number and amount alongside the link.
  *
  * Returns null when the phone isn't a US number, which is all Zelle supports.
  */
 export function zelleLink(opts: {
   phone: string;
-  amountCents: number;
-  note: string;
   creatorName?: string;
 }): string | null {
   const token = opts.phone.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
@@ -80,9 +80,6 @@ export function zelleLink(opts: {
     name: zelleText(opts.creatorName ?? "", 50) || token,
     token,
     action: "payment",
-    amount: centsToDollarString(opts.amountCents),
-    currency: "USD",
-    note: zelleText(opts.note, 200),
   });
   // btoa only takes Latin-1, so write anything past ASCII as a JSON escape.
   const ascii = json.replace(
@@ -118,14 +115,22 @@ export function zelleSmsFallback(opts: {
   return `sms:${opts.phone}?body=${encodeURIComponent(body)}`;
 }
 
+export interface PayLink {
+  kind: "venmo" | "cashapp" | "zelle";
+  label: string;
+  url: string;
+  /** Zelle only: the payer may have to type this into their bank app. */
+  phone?: string;
+}
+
 /** Convenience: build all available pay links for a given owed amount. */
 export function buildPayLinks(opts: {
   methods: PaymentMethods;
   amountCents: number;
   note: string;
   creatorName?: string;
-}): Array<{ kind: "venmo" | "cashapp" | "zelle"; label: string; url: string }> {
-  const out: Array<{ kind: "venmo" | "cashapp" | "zelle"; label: string; url: string }> = [];
+}): PayLink[] {
+  const out: PayLink[] = [];
   if (opts.methods.venmo) {
     out.push({
       kind: "venmo",
@@ -151,11 +156,10 @@ export function buildPayLinks(opts: {
     out.push({
       kind: "zelle",
       label: "Pay with Zelle",
+      phone: opts.methods.zellePhone,
       url:
         zelleLink({
           phone: opts.methods.zellePhone,
-          amountCents: opts.amountCents,
-          note: opts.note,
           creatorName: opts.creatorName,
         }) ??
         zelleSmsFallback({

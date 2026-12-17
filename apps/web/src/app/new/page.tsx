@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { basePriceCents, priceItem } from "@owez/shared";
-import type { Bill, BillItem, PaymentMethods } from "@owez/shared";
+import { basePriceCents, priceItem, sumDiscounts } from "@owez/shared";
+import type { Bill, BillItem, Discount, PaymentMethods } from "@owez/shared";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { SignInGate } from "@/components/SignInGate";
@@ -13,6 +13,7 @@ import { createBill, makeId, newBillId } from "@/lib/bills";
 import { upsertProfile } from "@/lib/profiles";
 import { parseReceiptFile } from "@/lib/parse";
 import { CentsInput } from "@/components/CentsInput";
+import { DiscountTag } from "@/components/DiscountRow";
 import { ModifierEditor } from "@/components/ModifierEditor";
 import { NameBillForm } from "@/components/NameBillForm";
 import { ParseProgress } from "@/components/ParseProgress";
@@ -78,9 +79,7 @@ function NewBillInner() {
   const [items, setItems] = useState<BillItem[]>([]);
   const [taxCents, setTaxCents] = useState(0);
   const [tipCents, setTipCents] = useState(0);
-  const [discountCents, setDiscountCents] = useState(0);
-  /** Only receipts that came with a discount get the field. */
-  const [hasDiscount, setHasDiscount] = useState(false);
+  const [discounts, setDiscounts] = useState<Discount[]>([]);
   const [venmo, setVenmo] = useState("");
   const [cashapp, setCashapp] = useState("");
   const [zellePhone, setZellePhone] = useState("");
@@ -115,6 +114,7 @@ function NewBillInner() {
     () => items.reduce((acc, it) => acc + it.priceCents * it.quantity, 0),
     [items],
   );
+  const discountCents = sumDiscounts(discounts);
   const totalCents = subtotalCents - discountCents + taxCents + tipCents;
 
   async function handleFilePicked(file: File) {
@@ -139,8 +139,7 @@ function NewBillInner() {
         })),
       );
       setTaxCents(parsed.taxCents);
-      setDiscountCents(parsed.discountCents ?? 0);
-      setHasDiscount(!!parsed.discountCents);
+      setDiscounts(parsed.discounts ?? []);
       // Don't auto-fill tip from the parser — auto-gratuity lines and OCR
       // misreads have charged friends for tips the creator never meant to
       // add. Start at 0 and let the user pick 15/18/20% or type a value.
@@ -171,6 +170,11 @@ function NewBillInner() {
     const label = it?.name.trim() ? `"${it.name.trim()}"` : "this item";
     if (!confirm(`Delete ${label}?`)) return;
     deleteItem(id);
+  }
+  function updateDiscount(index: number, patch: Partial<Discount>) {
+    setDiscounts((prev) =>
+      prev.map((d, i) => (i === index ? { ...d, ...patch } : d)),
+    );
   }
   function addItem() {
     setItems((prev) => [
@@ -258,7 +262,14 @@ function NewBillInner() {
         subtotalCents,
         taxCents,
         tipCents,
-        ...(discountCents > 0 ? { discountCents } : {}),
+        ...(discountCents > 0
+          ? {
+              discountCents,
+              discounts: discounts
+                .filter((d) => d.priceCents > 0)
+                .map((d) => ({ ...d, name: d.name.trim() || "Discount" })),
+            }
+          : {}),
         totalCents,
         paymentMethods,
       };
@@ -498,23 +509,50 @@ function NewBillInner() {
                 ))}
               </div>
 
+              {discounts.map((d, i) => (
+                <div
+                  key={i}
+                  className="mt-2 grid grid-cols-[1fr_90px_60px_auto] items-center gap-2"
+                >
+                  <input
+                    value={d.name}
+                    onChange={(e) => updateDiscount(i, { name: e.target.value })}
+                    placeholder="Discount"
+                    aria-label="Discount name"
+                    className="discount-text"
+                  />
+                  <div className="relative">
+                    <span className="discount-text pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">
+                      −
+                    </span>
+                    <CentsInput
+                      cents={d.priceCents}
+                      onChange={(c) => updateDiscount(i, { priceCents: c })}
+                      className="discount-text"
+                    />
+                  </div>
+                  <span className="text-center">
+                    <DiscountTag />
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${d.name || "discount"}`}
+                    className="btn btn-ghost !px-3"
+                    onClick={() =>
+                      setDiscounts((prev) => prev.filter((_, x) => x !== i))
+                    }
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+
               {/* Hint so the swipe affordance is discoverable on touch. */}
               <p className="mt-2 text-center text-xs text-[color:var(--muted)] sm:hidden">
                 Swipe a row left to remove it
               </p>
 
               <div className="receipt-divider my-4" />
-
-              {hasDiscount && (
-                <label className="mb-4 flex items-center justify-between gap-4">
-                  <span className="text-sm">Discount (taken off everyone)</span>
-                  <CentsInput
-                    cents={discountCents}
-                    onChange={setDiscountCents}
-                    className="!w-28"
-                  />
-                </label>
-              )}
 
               <div className="grid grid-cols-2 gap-4">
                 <label className="block">

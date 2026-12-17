@@ -427,6 +427,9 @@ function fromFirestore(data: Record<string, unknown>): Bill {
     taxCents: Number(data.taxCents ?? 0),
     tipCents: Number(data.tipCents ?? 0),
     discountCents: Number(data.discountCents ?? 0),
+    discounts: Array.isArray(data.discounts)
+      ? (data.discounts as Bill["discounts"])
+      : undefined,
     totalCents: Number(data.totalCents ?? 0),
     paymentMethods:
       (data.paymentMethods as Bill["paymentMethods"] | undefined) ?? {},

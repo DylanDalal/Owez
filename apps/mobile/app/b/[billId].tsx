@@ -12,7 +12,8 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams } from "expo-router";
-import type { Bill, Claim } from "@owez/shared";
+import * as Clipboard from "expo-clipboard";
+import type { Bill, Claim, PayLink } from "@owez/shared";
 import {
   buildPayLinks,
   claimerOwes,
@@ -134,6 +135,28 @@ export default function MobileClaimPage() {
     if (!nameDraft.trim()) return;
     setMyName(nameDraft.trim());
     setShowNameGate(false);
+  }
+
+  /** Banks often don't prefill Zelle payments, so show the details first. */
+  function pay(link: PayLink, amountCents: number) {
+    const { phone } = link;
+    if (!phone) {
+      void openPayLink(link.url);
+      return;
+    }
+    Alert.alert(
+      `Zelle ${centsToDisplay(amountCents)}`,
+      `Send to ${phone}. If your bank doesn't fill this in, paste the number into Zelle in your bank app.`,
+      [
+        {
+          text: "Copy number & open bank",
+          onPress: () => {
+            void Clipboard.setStringAsync(phone).then(() => openPayLink(link.url));
+          },
+        },
+        { text: "Cancel", style: "cancel" },
+      ],
+    );
   }
 
   async function openPayLink(url: string) {
@@ -366,7 +389,7 @@ export default function MobileClaimPage() {
                 {payLinks.map((link) => (
                   <Pressable
                     key={link.kind}
-                    onPress={() => void openPayLink(link.url)}
+                    onPress={() => pay(link, myTotals.totalCents)}
                     style={({ pressed }) => ({
                       backgroundColor: colors.accent,
                       paddingHorizontal: 14,

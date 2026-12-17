@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import type { Bill, Claim } from "@owez/shared";
 import {
   buildPayLinks,
+  discountLines,
   claimerOwes,
   groupClaimsByUnit,
   initialsFromName,
@@ -15,6 +16,8 @@ import { Footer } from "@/components/Footer";
 import { AdSlot } from "@/components/AdSlot";
 import { ReceiptItemCard } from "@/components/ReceiptItemCard";
 import { NameBillForm } from "@/components/NameBillForm";
+import { DiscountRow } from "@/components/DiscountRow";
+import { PayButton } from "@/components/PayButton";
 import { ItemDetailSheet } from "@/components/ItemDetailSheet";
 import { useAuth } from "@/lib/auth";
 import {
@@ -448,16 +451,9 @@ export default function PublicBillPage({
           bill.tipCents > 0 ||
           (bill.discountCents ?? 0) > 0) && (
           <div className="card mt-6 p-4 text-sm">
-            {(bill.discountCents ?? 0) > 0 && (
-              <div className="flex justify-between">
-                <span className="text-[color:var(--muted)]">
-                  Discount (split by share)
-                </span>
-                <span className="tabular-nums">
-                  -{centsToDisplay(bill.discountCents ?? 0)}
-                </span>
-              </div>
-            )}
+            {discountLines(bill).map((d, i) => (
+              <DiscountRow key={i} discount={d} />
+            ))}
             {bill.taxCents > 0 && (
               <div className="flex justify-between">
                 <span className="text-[color:var(--muted)]">
@@ -527,15 +523,13 @@ export default function PublicBillPage({
             {myTotals.totalCents > 0 && payLinks.length > 0 && (
               <div className="mt-3 flex gap-2">
                 {payLinks.map((link) => (
-                  <a
+                  <PayButton
                     key={link.kind}
-                    href={link.url}
-                    target="_blank"
-                    rel="noopener"
+                    link={link}
+                    amountCents={myTotals.totalCents}
+                    recipient={creatorFirstName}
                     className="btn btn-primary flex-1 text-center"
-                  >
-                    {link.label}
-                  </a>
+                  />
                 ))}
               </div>
             )}

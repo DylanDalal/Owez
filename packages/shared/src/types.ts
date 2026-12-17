@@ -31,6 +31,12 @@ export interface ItemModifier {
   priceCents: number;
 }
 
+/** A coupon or promotion, e.g. "COUPON 23100". The amount is positive. */
+export interface Discount {
+  name: string;
+  priceCents: number;
+}
+
 /** A single line item parsed from the receipt (or added manually). */
 export interface BillItem {
   id: ItemId;
@@ -74,6 +80,8 @@ export interface Bill {
   tipCents: number;
   /** Coupons and promotions, as a positive amount. Split by share, like tax. */
   discountCents?: number;
+  /** What makes up discountCents. Missing on older bills: see discountLines. */
+  discounts?: Discount[];
   totalCents: number;
   paymentMethods: PaymentMethods;
   /** Optional reference to parent tab if this bill is part of a multi-receipt tab. */
@@ -132,8 +140,8 @@ export interface ParsedReceipt {
   taxCents: number;
   tipCents: number;
   totalCents: number;
-  /** Total of all coupons and discounts, positive. Omitted when none. */
-  discountCents?: number;
+  /** Coupons and promotions taken off the items. Omitted when none. */
+  discounts?: Discount[];
   /** Set when the parser had to auto-correct item prices to match the receipt total. */
   warning?: string;
 }

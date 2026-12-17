@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { Bill, Claim, Tab } from "@owez/shared";
 import {
   buildPayLinks,
+  discountLines,
   groupClaimsByUnit,
   initialsFromName,
   unitsForItem,
@@ -12,6 +13,8 @@ import {
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { ReceiptItemCard } from "@/components/ReceiptItemCard";
+import { DiscountRow } from "@/components/DiscountRow";
+import { PayButton } from "@/components/PayButton";
 import { ItemDetailSheet } from "@/components/ItemDetailSheet";
 import { useAuth } from "@/lib/auth";
 import {
@@ -572,17 +575,10 @@ export default function PublicTabPage({
                         bill.tipCents > 0 ||
                         (bill.discountCents ?? 0) > 0) && (
                         <div className="card mt-4 p-4 text-sm">
-                          {(bill.discountCents ?? 0) > 0 && (
-                            <div className="flex justify-between">
-                              <span className="text-[color:var(--muted)]">
-                                Discount
-                              </span>
-                              <span className="tabular-nums">
-                                -{centsToDisplay(bill.discountCents ?? 0)}
-                              </span>
-                            </div>
-                          )}
-                          {bill.taxCents > 0 && (
+                          {discountLines(bill).map((d, i) => (
+              <DiscountRow key={i} discount={d} />
+            ))}
+            {bill.taxCents > 0 && (
                             <div className="flex justify-between">
                               <span className="text-[color:var(--muted)]">
                                 Tax
@@ -720,15 +716,13 @@ export default function PublicTabPage({
                       {payLinks.length > 0 && (
                         <div className="mt-2 flex flex-wrap gap-2">
                           {payLinks.map((link) => (
-                            <a
+                            <PayButton
                               key={link.kind}
-                              href={link.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                              link={link}
+                              amountCents={youOwe}
+                              recipient={member.name.split(/\s+/)[0]}
                               className="btn btn-primary !h-8 !px-3 text-xs"
-                            >
-                              {link.label}
-                            </a>
+                            />
                           ))}
                         </div>
                       )}

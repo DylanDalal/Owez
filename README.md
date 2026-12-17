@@ -25,7 +25,7 @@ All three consume `@owez/shared` so the bill data model lives in exactly one pla
 |---|---|
 | Web + PWA | Next.js 15, Tailwind 4, deployed on Vercel |
 | iOS app | Expo SDK 52, expo-router |
-| Receipt parsing | [Gemini API](https://aistudio.google.com/docs) — `gemini-3.5-flash-lite` by default, falling back to `gemini-3.1-flash-lite`, constrained by a JSON schema |
+| Receipt parsing | [Gemini API](https://aistudio.google.com/docs) — `gemini-3.6-flash` by default, falling back to `gemini-3.8-flash`, constrained by a JSON schema |
 | Auth / DB | Firebase Spark plan (Auth + Firestore only — Storage is Blaze-only, so we skip saving receipt images) |
 | Payments | Deep links only — no processing (`venmo://`, `cash.app/$tag`, Zelle's QR-code URL, which opens a bank picker) |
 

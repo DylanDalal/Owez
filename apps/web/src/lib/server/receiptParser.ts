@@ -1,6 +1,8 @@
 import {
   distributeCentsEvenly,
   priceItem,
+  sumDiscounts,
+  type Discount,
   type ItemModifier,
   type ParsedReceipt,
 } from "@owez/shared";
@@ -19,12 +21,15 @@ const GEMINI_URL =
   "https://generativelanguage.googleapis.com/v1beta/interactions";
 
 /**
- * Tried in order when Gemini is overloaded, rate limited or slow. The lite
- * models read our test receipts as well as the full Flash models did, in
- * seconds rather than most of a minute. GEMINI_MODEL replaces the first one.
+ * Tried in order when Gemini is overloaded, rate limited or slow. GEMINI_MODEL
+ * replaces the first one.
+ *
+ * Don't swap in a lite model to save time: on a tilted receipt they shift
+ * prices onto the wrong items, and since the sum still matches, nothing below
+ * can catch it.
  */
-const DEFAULT_MODEL = "gemini-3.5-flash-lite";
-const FALLBACK_MODEL = "gemini-3.1-flash-lite";
+const DEFAULT_MODEL = "gemini-3.6-flash";
+const FALLBACK_MODEL = "gemini-3.8-flash";
 
 /** Per attempt. Two attempts have to fit in one request the user waits on. */
 const GEMINI_TIMEOUT_MS = 25_000;
@@ -43,6 +48,14 @@ const RECEIPT_SCHEMA = {
       type: "boolean",
       description:
         "False if this is not a receipt, or is too blurry, dark or cropped to read the item names and prices with confidence.",
+    },
+    // Never read back. Writing the lines out before the items is what keeps
+    // each price on its own line when the photo is tilted.
+    rows: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        "Every printed line from the first item through the total, top to bottom, exactly as printed with its own amount at the end. End a line that has no amount with '-'. Follow the tilt of the paper when matching an amount to its line.",
     },
     merchant: { type: ["string", "null"] },
     currency: {
@@ -84,10 +97,18 @@ const RECEIPT_SCHEMA = {
         required: ["name", "quantity", "line_total", "modifiers"],
       },
     },
-    discount: {
-      type: "number",
-      description:
-        "Sum of every coupon, promotion, comp and discount, as a positive number. 0 if none.",
+    discounts: {
+      type: "array",
+      description: "Every coupon, promotion, comp and discount. Empty if none.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          name: { type: "string", description: "As printed." },
+          amount: { type: "number", description: "As a positive number." },
+        },
+        required: ["name", "amount"],
+      },
     },
     subtotal: { type: ["number", "null"] },
     tax: { type: ["number", "null"] },
@@ -100,10 +121,11 @@ const RECEIPT_SCHEMA = {
   },
   required: [
     "legible",
+    "rows",
     "merchant",
     "currency",
     "items",
-    "discount",
+    "discounts",
     "subtotal",
     "tax",
     "tip",
@@ -121,7 +143,7 @@ export interface GeminiReceipt {
     line_total: number | null;
     modifiers: Array<{ name: string; line_total: number | null }>;
   }>;
-  discount: number;
+  discounts: Array<{ name: string; amount: number }>;
   subtotal: number | null;
   tax: number | null;
   tip: number | null;
@@ -132,11 +154,12 @@ const INSTRUCTIONS = [
   "You are a meticulous receipt parser. Transcribe this receipt exactly as printed.",
   "Rules:",
   "- If you cannot read the item names and prices with confidence, set legible to false and return no items. Never guess or invent items.",
+  "- First transcribe rows, then build the items strictly from those rows. Many lines have no price of their own (e.g. 'Oat Milk', 'Over Easy'); never give them a neighbour's price.",
   "- Include EVERY line item, in order. Do not merge repeated lines, skip lines, or invent items.",
-  "- quantity is the count printed for that line (1 if none is shown). A number that is part of a product name, size or weight is not a quantity.",
+  "- quantity is the count printed for that line (1 if none is shown); leave it out of the name. A number that is part of a product name, size or weight is not a quantity.",
   "- line_total is the amount charged for the whole line. Copy it as printed; do not divide it by the quantity. If only a unit price is printed, multiply it by the quantity.",
-  "- Add-ons, options and customizations printed beneath an item (often indented or prefixed with +, e.g. 'Pancakes 10.00' then '+ Chocolate chips 4.00') are modifiers of that item, NOT separate items. Leave their price out of the item's line_total. Standalone dishes and drinks are never modifiers.",
-  "- Coupons and discounts (negative amounts, often shown as 1.00- or -1.00) go in discount, never in items.",
+  "- Add-ons, options and customizations printed beneath an item (often indented or prefixed with +, e.g. 'Pancakes 10.00' then '+ Chocolate chips 4.00') are modifiers of that item, NOT separate items. Leave their price out of the item's line_total. If the receipt prints a quantity before each item, a line without one is a modifier of the item above it (e.g. 'side Fries 4.00'). Otherwise, standalone dishes and drinks are never modifiers.",
+  "- Coupons and discounts (negative amounts, often shown as 1.00- or -1.00) go in discounts, never in items.",
   "- Mandatory fees that are not gratuity (delivery, bag, card surcharge) are items.",
   "- Suggested tip or gratuity tables are not a tip. Do not fold tax or tip into item prices.",
   "- All money amounts are in the main currency unit (e.g. 12.50), never cents.",
@@ -267,12 +290,18 @@ export function normalizeReceipt(parsed: GeminiReceipt): ParsedReceipt {
   const subtotalCents = toCents(parsed.subtotal);
   const tipCents = toCents(parsed.tip);
   const totalCents = toCents(parsed.total);
+  const discounts: Discount[] = parsed.discounts
+    .map((d) => ({
+      name: d.name.trim() || "Discount",
+      priceCents: Math.abs(toCents(d.amount)),
+    }))
+    .filter((d) => d.priceCents > 0);
   const checked = reconcile(lines, {
     subtotalCents,
     taxCents: toCents(parsed.tax),
     tipCents,
     totalCents,
-    discountCents: Math.abs(toCents(parsed.discount)),
+    discountCents: sumDiscounts(discounts),
   });
 
   // A price that was printed but unreadable also lands at $0. Dropping that
@@ -304,7 +333,7 @@ export function normalizeReceipt(parsed: GeminiReceipt): ParsedReceipt {
     totalCents,
   };
   if (parsed.merchant) result.merchant = parsed.merchant;
-  if (checked.discountCents > 0) result.discountCents = checked.discountCents;
+  if (checked.discountCents > 0) result.discounts = discounts;
   if (warning) result.warning = warning;
   return result;
 }

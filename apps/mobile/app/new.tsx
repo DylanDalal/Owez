@@ -13,10 +13,11 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import * as Clipboard from "expo-clipboard";
-import { basePriceCents, priceItem } from "@owez/shared";
+import { basePriceCents, priceItem, sumDiscounts } from "@owez/shared";
 import type {
   Bill,
   BillItem,
+  Discount,
   ItemModifier,
   ParsedReceipt,
   PaymentMethods,
@@ -55,7 +56,7 @@ export default function NewBillScreen() {
   const [items, setItems] = useState<BillItem[]>([]);
   const [taxCents, setTaxCents] = useState(0);
   const [tipCents, setTipCents] = useState(0);
-  const [discountCents, setDiscountCents] = useState(0);
+  const [discounts, setDiscounts] = useState<Discount[]>([]);
   const [venmo, setVenmo] = useState("");
   const [cashapp, setCashapp] = useState("");
   const [zellePhone, setZellePhone] = useState("");
@@ -64,6 +65,7 @@ export default function NewBillScreen() {
     (acc, it) => acc + it.priceCents * it.quantity,
     0,
   );
+  const discountCents = sumDiscounts(discounts);
   const totalCents = subtotalCents - discountCents + taxCents + tipCents;
 
   async function pickFromCamera() {
@@ -150,7 +152,7 @@ export default function NewBillScreen() {
         })),
       );
       setTaxCents(parsed.taxCents);
-      setDiscountCents(parsed.discountCents ?? 0);
+      setDiscounts(parsed.discounts ?? []);
       setTipCents(parsed.tipCents);
       setStage({ kind: "edit", parsed });
     } catch (e) {
@@ -218,7 +220,7 @@ export default function NewBillScreen() {
         subtotalCents,
         taxCents,
         tipCents,
-        ...(discountCents > 0 ? { discountCents } : {}),
+        ...(discountCents > 0 ? { discountCents, discounts } : {}),
         totalCents,
         paymentMethods,
       };
@@ -458,16 +460,31 @@ export default function NewBillScreen() {
           </View>
         </View>
 
+        {/* Discounts: no quantity, so the label sits in its place. */}
+        {discounts.map((d, i) => (
+          <View
+            key={i}
+            style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}
+          >
+            <Text style={{ flex: 1, color: colors.accent, fontSize: 14 }}>{d.name}</Text>
+            <Text style={{ color: colors.accent, fontSize: 10, fontWeight: "700" }}>
+              DISCOUNT
+            </Text>
+            <Text style={{ width: 72, textAlign: "right", color: colors.accent, fontSize: 13 }}>
+              -{centsToDisplay(d.priceCents)}
+            </Text>
+            <Pressable
+              onPress={() => setDiscounts((prev) => prev.filter((_, x) => x !== i))}
+              hitSlop={8}
+            >
+              <Text style={{ color: colors.dimInk, fontSize: 20 }}>×</Text>
+            </Pressable>
+          </View>
+        ))}
+
         {/* Totals */}
         <View style={{ marginTop: 24, backgroundColor: colors.paperDim, borderRadius: 16, padding: 16 }}>
           <TotalRow label="Subtotal" value={centsToDisplay(subtotalCents)} />
-          {!!stage.parsed.discountCents && (
-            <AmountRow
-              label="Discount"
-              cents={discountCents}
-              onChange={setDiscountCents}
-            />
-          )}
           <AmountRow label="Tax" cents={taxCents} onChange={setTaxCents} />
           <AmountRow label="Tip" cents={tipCents} onChange={setTipCents} />
           <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>

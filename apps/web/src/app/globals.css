@@ -298,3 +298,13 @@ input[type="range"]:focus-visible {
     transform: translateX(-5%);
   }
 }
+
+/* Discounts are Owez green. The bright accent is unreadable as text on white,
+   so light mode uses the darker shade. Needs !important to beat the form
+   element defaults above. */
+.discount-text {
+  color: var(--color-accent-muted) !important;
+}
+.dark .discount-text {
+  color: var(--color-accent) !important;
+}

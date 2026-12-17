@@ -3,6 +3,7 @@ import type {
   BillItem,
   Claim,
   ClaimerId,
+  Discount,
   ItemId,
   ItemModifier,
 } from "./types.js";
@@ -284,6 +285,20 @@ export function totalClaimedCents(bill: Bill, claims: Claim[]): number {
 
 export function sumItems(items: BillItem[]): number {
   return items.reduce((acc, it) => acc + it.priceCents * it.quantity, 0);
+}
+
+/** A bill's discounts for display, including bills that only stored a total. */
+export function discountLines(
+  bill: Pick<Bill, "discountCents" | "discounts">,
+): Discount[] {
+  if (bill.discounts?.length) return bill.discounts;
+  return bill.discountCents
+    ? [{ name: "Discount", priceCents: bill.discountCents }]
+    : [];
+}
+
+export function sumDiscounts(discounts: Discount[] = []): number {
+  return discounts.reduce((acc, d) => acc + d.priceCents, 0);
 }
 
 /** An item's unit price without its add-ons. */

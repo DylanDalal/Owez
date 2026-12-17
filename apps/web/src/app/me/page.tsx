@@ -25,19 +25,18 @@ export default function MyDashboardPage() {
   );
 }
 
-interface BillRow {
-  bill: Bill;
-  claimedCents: number;
-  outstandingCents: number;
-  overpaidCents: number;
-}
+/** How long to show placeholders before offering a retry. */
+const SLOW_LOAD_MS = 10_000;
 
 function MyDashboardInner() {
   const { user } = useAuth();
   const [view, setView] = useState<"receipts" | "tabs">("receipts");
   const [bills, setBills] = useState<Bill[] | null>(null);
-  const [billRows, setBillRows] = useState<BillRow[] | null>(null);
+  /** Cents claimed per bill id. Missing while loading, null if it failed. */
+  const [claimed, setClaimed] = useState<Record<string, number | null>>({});
   const [tabs, setTabs] = useState<Tab[] | null>(null);
+  const [billsFailed, setBillsFailed] = useState(false);
+  const [tabsFailed, setTabsFailed] = useState(false);
 
   // Subscribe to user's bills (including those on tabs)
   useEffect(() => {
@@ -45,7 +44,10 @@ function MyDashboardInner() {
     const unsub = subscribeToMyBills(
       user.uid,
       setBills,
-      () => setBills([]),
+      (e) => {
+        console.error("Couldn't load receipts:", e);
+        setBillsFailed(true);
+      },
     );
     return unsub;
   }, [user]);
@@ -56,7 +58,10 @@ function MyDashboardInner() {
     const unsub = subscribeToMyTabs(
       user.uid,
       setTabs,
-      () => setTabs([]),
+      (e) => {
+        console.error("Couldn't load tabs:", e);
+        setTabsFailed(true);
+      },
     );
     return unsub;
   }, [user]);
@@ -70,43 +75,35 @@ function MyDashboardInner() {
     [bills],
   );
 
-  // Compute outstanding amounts for standalone bills. Runs only when the
-  // bill list itself changes (new/deleted/edited bill), not on every render.
+  // Add up claims for standalone bills. Each bill settles on its own, so one
+  // slow or failed request never holds back the list. Runs only when the bill
+  // list itself changes (new/deleted/edited bill), not on every render.
   useEffect(() => {
-    if (standaloneBills === null) return; // still loading
-    if (standaloneBills.length === 0) {
-      setBillRows([]);
-      return;
-    }
+    if (!standaloneBills) return;
     let cancelled = false;
-    (async () => {
-      const computed = await Promise.all(
-        standaloneBills.map(async (bill) => {
-          const claims = await getClaimsOnce(bill.id);
-          const claimed = totalClaimedCents(bill, claims);
-          return {
-            bill,
-            claimedCents: claimed,
-            outstandingCents: Math.max(0, bill.totalCents - claimed),
-            overpaidCents: Math.max(0, claimed - bill.totalCents),
-          };
-        }),
-      );
-      if (!cancelled) setBillRows(computed);
-    })().catch(console.error);
+    for (const bill of standaloneBills) {
+      getClaimsOnce(bill.id)
+        .then((claims) => totalClaimedCents(bill, claims))
+        .catch((e: unknown) => {
+          console.error(`Couldn't load claims for bill ${bill.id}:`, e);
+          return null;
+        })
+        .then((cents) => {
+          if (!cancelled) setClaimed((prev) => ({ ...prev, [bill.id]: cents }));
+        });
+    }
     return () => {
       cancelled = true;
     };
   }, [standaloneBills]);
 
-  const totalRecoupedCents =
-    billRows?.reduce((s, r) => s + r.claimedCents, 0) ?? 0;
-
-  const isLoading =
-    (view === "receipts" && billRows === null) ||
-    (view === "tabs" && tabs === null);
-
-  if (isLoading) return null;
+  const claimedCents = standaloneBills?.map((b) => claimed[b.id]) ?? [];
+  const totalRecoupedCents = claimedCents.reduce<number>(
+    (sum, c) => sum + (c ?? 0),
+    0,
+  );
+  const totalReady =
+    standaloneBills !== null && claimedCents.every((c) => c !== undefined);
 
   return (
     <main>
@@ -152,7 +149,8 @@ function MyDashboardInner() {
                 <p className="mt-1 text-sm">
                   Total recouped:{" "}
                   <span className="font-semibold">
-                    {centsToDisplay(totalRecoupedCents)}
+                    {totalReady ? centsToDisplay(totalRecoupedCents) : "…"}
+                    {claimedCents.includes(null) && "+"}
                   </span>
                 </p>
               </div>
@@ -165,7 +163,8 @@ function MyDashboardInner() {
             </div>
 
             <div className="space-y-3">
-              {billRows && billRows.length === 0 && (
+              {!standaloneBills && <ListPlaceholder failed={billsFailed} />}
+              {standaloneBills?.length === 0 && (
                 <div className="card p-8 text-center">
                   <p className="text-[color:var(--muted)]">No receipts yet.</p>
                   <Link
@@ -176,7 +175,7 @@ function MyDashboardInner() {
                   </Link>
                 </div>
               )}
-              {billRows?.map(({ bill, outstandingCents, overpaidCents, claimedCents }) => (
+              {standaloneBills?.map((bill) => (
                 <SwipeToDelete
                   key={bill.id}
                   onDelete={() => void deleteBill(bill.id)}
@@ -217,11 +216,7 @@ function MyDashboardInner() {
                           {centsToDisplay(bill.totalCents)}
                         </div>
                         <div className="text-xs text-[color:var(--muted)]">
-                          {overpaidCents > 0
-                            ? `Paid ${centsToDisplay(claimedCents)} · +${centsToDisplay(overpaidCents)}`
-                            : outstandingCents <= 0
-                              ? "Settled"
-                              : `Still owed ${centsToDisplay(outstandingCents)}`}
+                          {claimStatus(bill, claimed[bill.id])}
                         </div>
                       </div>
                     </div>
@@ -251,6 +246,7 @@ function MyDashboardInner() {
             </div>
 
             <div className="space-y-3">
+              {!tabs && <ListPlaceholder failed={tabsFailed} />}
               {tabs && tabs.length === 0 && (
                 <div className="card p-8 text-center">
                   <p className="text-[color:var(--muted)]">No tabs yet.</p>
@@ -271,6 +267,52 @@ function MyDashboardInner() {
       </section>
       <Footer />
     </main>
+  );
+}
+
+function claimStatus(bill: Bill, claimedCents: number | null | undefined): string {
+  if (claimedCents === undefined) return "…";
+  if (claimedCents === null) return "Couldn't load claims";
+  const outstanding = bill.totalCents - claimedCents;
+  if (outstanding < 0) {
+    return `Paid ${centsToDisplay(claimedCents)} · +${centsToDisplay(-outstanding)}`;
+  }
+  return outstanding === 0 ? "Settled" : `Still owed ${centsToDisplay(outstanding)}`;
+}
+
+/** Skeleton rows while a list loads, or a retry if it failed or is stuck. */
+function ListPlaceholder({ failed }: { failed: boolean }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), SLOW_LOAD_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (failed || slow) {
+    return (
+      <div className="card p-8 text-center">
+        <p className="text-[color:var(--muted)]">
+          {failed ? "Couldn't load this list." : "This is taking longer than usual."}
+        </p>
+        <button
+          type="button"
+          className="btn btn-primary mt-4"
+          onClick={() => window.location.reload()}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3" aria-busy="true" aria-label="Loading">
+      {[0, 1, 2].map((i) => (
+        <div
+          key={i}
+          className="h-[74px] animate-pulse rounded-[18px] bg-[color:var(--border)]"
+        />
+      ))}
+    </div>
   );
 }
 
