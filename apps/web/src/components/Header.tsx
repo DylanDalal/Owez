@@ -42,6 +42,7 @@ export function Header() {
                 {avatar ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
+                    referrerPolicy="no-referrer"
                     src={avatar}
                     alt=""
                     className="h-7 w-7 rounded-full border-2 border-[color:var(--color-accent)] object-cover"

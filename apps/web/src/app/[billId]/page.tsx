@@ -14,11 +14,13 @@ import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { AdSlot } from "@/components/AdSlot";
 import { ReceiptItemCard } from "@/components/ReceiptItemCard";
+import { NameBillForm } from "@/components/NameBillForm";
 import { ItemDetailSheet } from "@/components/ItemDetailSheet";
 import { useAuth } from "@/lib/auth";
 import {
   claimItemUnit,
   deleteClaimDoc,
+  updateBillTitle,
   updateClaimDoc,
   subscribeToBill,
   subscribeToClaims,
@@ -282,8 +284,19 @@ export default function PublicBillPage({
   const shareTitle = creatorFirstName
     ? `Pay ${creatorFirstName} back for ${bill.title || "a receipt"}`
     : `Pay back for ${bill.title || "a receipt"}`;
+  // Bills saved before names were required: get one before showing the link.
+  const needsName = !bill.title && user?.uid === bill.creatorId;
   const canNativeShare =
     typeof navigator !== "undefined" && typeof navigator.share === "function";
+
+  async function nameBill(title: string) {
+    if (!bill) return;
+    try {
+      await updateBillTitle(bill.id, title);
+    } catch (e) {
+      flashToast(e instanceof Error ? e.message : "Could not save the name", 2600);
+    }
+  }
 
   async function copyShareUrl() {
     try {
@@ -324,7 +337,12 @@ export default function PublicBillPage({
       <Header />
 
       <section className="mx-auto max-w-2xl px-4 pt-6">
-        {isOwnerView && (
+        {isOwnerView && needsName && (
+          <div className="card mb-5 p-4">
+            <NameBillForm submitLabel="Get share link" onSubmit={nameBill} />
+          </div>
+        )}
+        {isOwnerView && !needsName && (
           <div className="card mb-5 p-4">
             <div className="text-xs font-medium uppercase tracking-wider text-[color:var(--muted)]">
               Share this link
@@ -426,8 +444,20 @@ export default function PublicBillPage({
           })}
         </div>
 
-        {(bill.taxCents > 0 || bill.tipCents > 0) && (
+        {(bill.taxCents > 0 ||
+          bill.tipCents > 0 ||
+          (bill.discountCents ?? 0) > 0) && (
           <div className="card mt-6 p-4 text-sm">
+            {(bill.discountCents ?? 0) > 0 && (
+              <div className="flex justify-between">
+                <span className="text-[color:var(--muted)]">
+                  Discount (split by share)
+                </span>
+                <span className="tabular-nums">
+                  -{centsToDisplay(bill.discountCents ?? 0)}
+                </span>
+              </div>
+            )}
             {bill.taxCents > 0 && (
               <div className="flex justify-between">
                 <span className="text-[color:var(--muted)]">

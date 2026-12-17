@@ -1,4 +1,11 @@
-import type { Bill, BillItem, Claim, ClaimerId, ItemId } from "./types.js";
+import type {
+  Bill,
+  BillItem,
+  Claim,
+  ClaimerId,
+  ItemId,
+  ItemModifier,
+} from "./types.js";
 
 /**
  * Money math for Owez. The tricky part is rounding: naive per-claimer
@@ -124,6 +131,8 @@ export interface OwedBreakdown {
   itemsCents: number;
   taxCents: number;
   tipCents: number;
+  /** Share of the bill's discount, already taken off totalCents. */
+  discountCents: number;
   totalCents: number;
 }
 
@@ -135,7 +144,7 @@ export interface OwedBreakdown {
  * and assign consecutive portion-shares to each claim. This guarantees that
  * the sum of claim shares on a unit equals the unit's priceCents exactly.
  *
- * Tax and tip are distributed in proportion to each claimer's items relative
+ * Tax, tip and any discount are distributed in proportion to each claimer's items relative
  * to the whole bill (so a friend who ordered 1/3 of the food pays 1/3 of the
  * tax regardless of who else has claimed yet), using largest-remainder
  * rounding so the collected amount is exact in cents. Once every item is
@@ -222,16 +231,24 @@ export function owedByAllClaimers(
     claimedWeight,
   );
 
+  const discountShares = distributeCentsProportional(
+    collectible(bill.discountCents ?? 0),
+    weights,
+    claimedWeight,
+  );
+
   const out: Record<ClaimerId, OwedBreakdown> = {};
   claimerIds.forEach((id, i) => {
     const itemsCents = weights[i] ?? 0;
     const taxCents = taxShares[i] ?? 0;
     const tipCents = tipShares[i] ?? 0;
+    const discountCents = discountShares[i] ?? 0;
     out[id] = {
       itemsCents,
       taxCents,
       tipCents,
-      totalCents: itemsCents + taxCents + tipCents,
+      discountCents,
+      totalCents: itemsCents + taxCents + tipCents - discountCents,
     };
   });
   return out;
@@ -249,6 +266,7 @@ export function claimerOwes(
       itemsCents: 0,
       taxCents: 0,
       tipCents: 0,
+      discountCents: 0,
       totalCents: 0,
     }
   );
@@ -266,6 +284,31 @@ export function totalClaimedCents(bill: Bill, claims: Claim[]): number {
 
 export function sumItems(items: BillItem[]): number {
   return items.reduce((acc, it) => acc + it.priceCents * it.quantity, 0);
+}
+
+/** An item's unit price without its add-ons. */
+export function basePriceCents(
+  item: Pick<BillItem, "priceCents" | "modifiers">,
+): number {
+  return item.priceCents - sumModifiers(item.modifiers);
+}
+
+/**
+ * Return `item` repriced from a base price plus add-ons, keeping the
+ * "priceCents includes modifiers" invariant. The `modifiers` key is dropped
+ * when empty because Firestore rejects `undefined`.
+ */
+export function priceItem<
+  T extends { priceCents: number; modifiers?: ItemModifier[] },
+>(item: T, baseCents: number, modifiers: ItemModifier[] = []): T {
+  const next = { ...item, priceCents: baseCents + sumModifiers(modifiers) };
+  if (modifiers.length > 0) next.modifiers = modifiers;
+  else delete next.modifiers;
+  return next;
+}
+
+function sumModifiers(modifiers: ItemModifier[] = []): number {
+  return modifiers.reduce((acc, m) => acc + m.priceCents, 0);
 }
 
 /** Build the initials used on the claim stamp. "John Doe" → "JD", "Alex" → "A". */

@@ -568,8 +568,20 @@ export default function PublicTabPage({
                       </div>
 
                       {/* Tax/Tip */}
-                      {(bill.taxCents > 0 || bill.tipCents > 0) && (
+                      {(bill.taxCents > 0 ||
+                        bill.tipCents > 0 ||
+                        (bill.discountCents ?? 0) > 0) && (
                         <div className="card mt-4 p-4 text-sm">
+                          {(bill.discountCents ?? 0) > 0 && (
+                            <div className="flex justify-between">
+                              <span className="text-[color:var(--muted)]">
+                                Discount
+                              </span>
+                              <span className="tabular-nums">
+                                -{centsToDisplay(bill.discountCents ?? 0)}
+                              </span>
+                            </div>
+                          )}
                           {bill.taxCents > 0 && (
                             <div className="flex justify-between">
                               <span className="text-[color:var(--muted)]">
@@ -675,6 +687,7 @@ export default function PublicTabPage({
                           {member.photoURL && (
                             <img
                               src={member.photoURL}
+                              referrerPolicy="no-referrer"
                               alt={member.name}
                               className="h-8 w-8 rounded-full"
                             />

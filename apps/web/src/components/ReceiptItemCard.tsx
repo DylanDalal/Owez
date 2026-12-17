@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { BillItem, Claim, UnitState } from "@owez/shared";
 import { initialsFromName } from "@owez/shared";
+import { ModifierList } from "@/components/ModifierList";
 import { centsToDisplay } from "@/lib/format";
 
 /**
@@ -168,6 +169,7 @@ export function ReceiptItemCard({
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={myPhotoURL}
+                  referrerPolicy="no-referrer"
                   alt=""
                   className="h-7 w-7 -rotate-6 rounded-full border-2 border-[color:var(--color-accent-ink)] object-cover"
                 />
@@ -180,6 +182,7 @@ export function ReceiptItemCard({
           )}
         </div>
       </div>
+      <ModifierList modifiers={item.modifiers} />
     </div>
   );
 }
@@ -273,6 +276,7 @@ function Stamp({
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={person.photoURL}
+          referrerPolicy="no-referrer"
           alt={person.name}
           className={
             "h-8 w-8 -rotate-6 rounded-full border-2 border-[color:var(--color-accent-ink)] object-cover" +

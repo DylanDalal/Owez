@@ -24,14 +24,26 @@ export type ClaimId = string;
 /** Firebase Auth uid — anonymous for friends, Google/Apple for creators. */
 export type ClaimerId = string;
 
+/** A paid add-on to an item, e.g. "chocolate chips" +$4 on pancakes. */
+export interface ItemModifier {
+  name: string;
+  /** Extra cost per unit of the parent item, in cents. */
+  priceCents: number;
+}
+
 /** A single line item parsed from the receipt (or added manually). */
 export interface BillItem {
   id: ItemId;
   name: string;
-  /** Unit price in cents. All money values are integer cents to avoid float drift. */
+  /**
+   * Unit price in cents, INCLUDING any modifiers, so split/owed math never has
+   * to look at them. All money values are integer cents to avoid float drift.
+   */
   priceCents: number;
   /** Quantity on the receipt. Defaults to 1. */
   quantity: number;
+  /** Breakdown of add-ons already counted in priceCents. Omitted when none. */
+  modifiers?: ItemModifier[];
 }
 
 /** Payment handles the bill creator has filled in. All optional. */
@@ -60,6 +72,8 @@ export interface Bill {
   subtotalCents: number;
   taxCents: number;
   tipCents: number;
+  /** Coupons and promotions, as a positive amount. Split by share, like tax. */
+  discountCents?: number;
   totalCents: number;
   paymentMethods: PaymentMethods;
   /** Optional reference to parent tab if this bill is part of a multi-receipt tab. */
@@ -104,18 +118,22 @@ export interface Claim {
   duplicate?: boolean;
 }
 
-/** Response shape from /api/parse-receipt — OpenAI output normalized. */
+/** Response shape from /api/parse-receipt — Gemini output normalized. */
 export interface ParsedReceipt {
   merchant?: string;
   items: Array<{
     name: string;
+    /** Unit price including modifiers, as on BillItem. */
     priceCents: number;
     quantity: number;
+    modifiers?: ItemModifier[];
   }>;
   subtotalCents: number;
   taxCents: number;
   tipCents: number;
   totalCents: number;
+  /** Total of all coupons and discounts, positive. Omitted when none. */
+  discountCents?: number;
   /** Set when the parser had to auto-correct item prices to match the receipt total. */
   warning?: string;
 }

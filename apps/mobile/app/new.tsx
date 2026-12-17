@@ -13,7 +13,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import * as Clipboard from "expo-clipboard";
-import type { Bill, BillItem, ParsedReceipt, PaymentMethods } from "@owez/shared";
+import { basePriceCents, priceItem } from "@owez/shared";
+import type {
+  Bill,
+  BillItem,
+  ItemModifier,
+  ParsedReceipt,
+  PaymentMethods,
+} from "@owez/shared";
 import { useAuth } from "@/lib/auth";
 import { getFirebase } from "@/lib/firebase";
 import { createBill, makeId, newBillId } from "@/lib/bills";
@@ -48,6 +55,7 @@ export default function NewBillScreen() {
   const [items, setItems] = useState<BillItem[]>([]);
   const [taxCents, setTaxCents] = useState(0);
   const [tipCents, setTipCents] = useState(0);
+  const [discountCents, setDiscountCents] = useState(0);
   const [venmo, setVenmo] = useState("");
   const [cashapp, setCashapp] = useState("");
   const [zellePhone, setZellePhone] = useState("");
@@ -56,7 +64,7 @@ export default function NewBillScreen() {
     (acc, it) => acc + it.priceCents * it.quantity,
     0,
   );
-  const totalCents = subtotalCents + taxCents + tipCents;
+  const totalCents = subtotalCents - discountCents + taxCents + tipCents;
 
   async function pickFromCamera() {
     setError(null);
@@ -138,9 +146,11 @@ export default function NewBillScreen() {
           name: it.name,
           priceCents: it.priceCents,
           quantity: it.quantity || 1,
+          ...(it.modifiers ? { modifiers: it.modifiers } : {}),
         })),
       );
       setTaxCents(parsed.taxCents);
+      setDiscountCents(parsed.discountCents ?? 0);
       setTipCents(parsed.tipCents);
       setStage({ kind: "edit", parsed });
     } catch (e) {
@@ -151,6 +161,25 @@ export default function NewBillScreen() {
 
   async function handleSave() {
     if (stage.kind !== "edit") return;
+    if (!title.trim()) {
+      Alert.alert(
+        "Name your bill",
+        "Friends see this when you send them the link.",
+      );
+      return;
+    }
+    if (items.some((it) => it.priceCents <= 0)) {
+      Alert.alert("Missing price", "Every item needs a price.");
+      return;
+    }
+    if (
+      items.some((it) =>
+        it.modifiers?.some((m) => m.priceCents !== 0 && !m.name.trim()),
+      )
+    ) {
+      Alert.alert("Missing name", "Every add-on needs a name.");
+      return;
+    }
     if (!creatorName.trim()) {
       Alert.alert("Your name is required", "So friends know who to pay.");
       return;
@@ -177,14 +206,22 @@ export default function NewBillScreen() {
         creatorId: creator.uid,
         creatorName: creatorName.trim(),
         createdAt: Date.now(),
-        items,
+        title: title.trim(),
+        // Drop add-ons left at $0; they don't change the price.
+        items: items.map((it) =>
+          priceItem(
+            it,
+            basePriceCents(it),
+            it.modifiers?.filter((m) => m.priceCents !== 0),
+          ),
+        ),
         subtotalCents,
         taxCents,
         tipCents,
+        ...(discountCents > 0 ? { discountCents } : {}),
         totalCents,
         paymentMethods,
       };
-      if (title.trim()) bill.title = title.trim();
 
       await createBill(bill);
       setStage({ kind: "done", billId });
@@ -196,6 +233,10 @@ export default function NewBillScreen() {
 
   function updateItem(id: string, patch: Partial<BillItem>) {
     setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
+  }
+  function setModifiers(item: BillItem, modifiers: ItemModifier[]) {
+    const next = priceItem(item, basePriceCents(item), modifiers);
+    setItems((prev) => prev.map((it) => (it.id === item.id ? next : it)));
   }
   function addItem() {
     setItems((prev) => [
@@ -318,14 +359,13 @@ export default function NewBillScreen() {
               <View
                 key={item.id}
                 style={{
-                  flexDirection: "row",
-                  alignItems: "center",
                   gap: 8,
                   padding: 12,
                   borderBottomWidth: idx === items.length - 1 ? 0 : 1,
                   borderBottomColor: "rgba(247,251,249,0.1)",
                 }}
               >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <TextInput
                   style={{ flex: 1, color: colors.paper, fontSize: 14 }}
                   value={item.name}
@@ -343,14 +383,75 @@ export default function NewBillScreen() {
                 />
                 <TextInput
                   style={[styles.numInput, { width: 72, textAlign: "right" }]}
-                  value={(item.priceCents / 100).toFixed(2)}
+                  value={(basePriceCents(item) / 100).toFixed(2)}
                   onChangeText={(t) =>
-                    updateItem(item.id, { priceCents: dollarInputToCents(t) })
+                    updateItem(
+                      item.id,
+                      priceItem(item, dollarInputToCents(t), item.modifiers),
+                    )
                   }
                   keyboardType="decimal-pad"
                 />
                 <Pressable onPress={() => removeItem(item.id)} hitSlop={8}>
                   <Text style={{ color: colors.dimInk, fontSize: 20 }}>×</Text>
+                </Pressable>
+                </View>
+                {(item.modifiers ?? []).map((m, i, all) => {
+                  const patch = (change: Partial<ItemModifier>) =>
+                    setModifiers(
+                      item,
+                      all.map((x, j) => (j === i ? { ...x, ...change } : x)),
+                    );
+                  return (
+                    <View
+                      key={i}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 8,
+                        paddingLeft: 16,
+                      }}
+                    >
+                      <TextInput
+                        style={{ flex: 1, color: colors.mutedInk, fontSize: 13 }}
+                        value={m.name}
+                        onChangeText={(t) => patch({ name: t })}
+                        placeholder="Add-on"
+                        placeholderTextColor="rgba(247,251,249,0.3)"
+                      />
+                      <TextInput
+                        style={[styles.numInput, { width: 72, textAlign: "right" }]}
+                        value={(m.priceCents / 100).toFixed(2)}
+                        onChangeText={(t) =>
+                          patch({ priceCents: dollarInputToCents(t) })
+                        }
+                        keyboardType="decimal-pad"
+                      />
+                      <Pressable
+                        onPress={() =>
+                          setModifiers(
+                            item,
+                            all.filter((_, j) => j !== i),
+                          )
+                        }
+                        hitSlop={8}
+                      >
+                        <Text style={{ color: colors.dimInk, fontSize: 20 }}>×</Text>
+                      </Pressable>
+                    </View>
+                  );
+                })}
+                <Pressable
+                  onPress={() =>
+                    setModifiers(item, [
+                      ...(item.modifiers ?? []),
+                      { name: "", priceCents: 0 },
+                    ])
+                  }
+                  hitSlop={8}
+                  style={{ paddingLeft: 16 }}
+                >
+                  <Text style={{ color: colors.dimInk, fontSize: 11 }}>+ Add-on</Text>
                 </Pressable>
               </View>
             ))}
@@ -360,6 +461,13 @@ export default function NewBillScreen() {
         {/* Totals */}
         <View style={{ marginTop: 24, backgroundColor: colors.paperDim, borderRadius: 16, padding: 16 }}>
           <TotalRow label="Subtotal" value={centsToDisplay(subtotalCents)} />
+          {!!stage.parsed.discountCents && (
+            <AmountRow
+              label="Discount"
+              cents={discountCents}
+              onChange={setDiscountCents}
+            />
+          )}
           <AmountRow label="Tax" cents={taxCents} onChange={setTaxCents} />
           <AmountRow label="Tip" cents={tipCents} onChange={setTipCents} />
           <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>

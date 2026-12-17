@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { basePriceCents, priceItem } from "@owez/shared";
 import type { Bill, BillItem, PaymentMethods } from "@owez/shared";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
@@ -12,13 +13,16 @@ import { createBill, makeId, newBillId } from "@/lib/bills";
 import { upsertProfile } from "@/lib/profiles";
 import { parseReceiptFile } from "@/lib/parse";
 import { CentsInput } from "@/components/CentsInput";
+import { ModifierEditor } from "@/components/ModifierEditor";
+import { NameBillForm } from "@/components/NameBillForm";
+import { ParseProgress } from "@/components/ParseProgress";
 import { SwipeToDelete } from "@/components/SwipeToDelete";
 import { centsToDisplay } from "@/lib/format";
 
 /**
  * Create flow, three stages:
  *   upload  — pick a photo (camera or file)
- *   parsing — waiting on OpenAI
+ *   parsing — waiting on Gemini
  *   edit    — show the parsed receipt, let the user correct mistakes
  *   saving  — in-flight Firestore write
  *
@@ -67,9 +71,16 @@ function NewBillInner() {
 
   // Editor state — lives across parse → edit → save.
   const [title, setTitle] = useState("");
+  // The title starts as whatever merchant name the parser read, so creating
+  // the link asks for a name unless the user has typed one themselves.
+  const [titleConfirmed, setTitleConfirmed] = useState(false);
+  const [namePromptOpen, setNamePromptOpen] = useState(false);
   const [items, setItems] = useState<BillItem[]>([]);
   const [taxCents, setTaxCents] = useState(0);
   const [tipCents, setTipCents] = useState(0);
+  const [discountCents, setDiscountCents] = useState(0);
+  /** Only receipts that came with a discount get the field. */
+  const [hasDiscount, setHasDiscount] = useState(false);
   const [venmo, setVenmo] = useState("");
   const [cashapp, setCashapp] = useState("");
   const [zellePhone, setZellePhone] = useState("");
@@ -104,7 +115,7 @@ function NewBillInner() {
     () => items.reduce((acc, it) => acc + it.priceCents * it.quantity, 0),
     [items],
   );
-  const totalCents = subtotalCents + taxCents + tipCents;
+  const totalCents = subtotalCents - discountCents + taxCents + tipCents;
 
   async function handleFilePicked(file: File) {
     setError(null);
@@ -117,15 +128,19 @@ function NewBillInner() {
       const parsed = await parseReceiptFile(file);
 
       setTitle(parsed.merchant ?? "");
+      setTitleConfirmed(false);
       setItems(
         parsed.items.map((it) => ({
           id: makeId(),
           name: it.name,
           priceCents: it.priceCents,
           quantity: it.quantity || 1,
+          ...(it.modifiers ? { modifiers: it.modifiers } : {}),
         })),
       );
       setTaxCents(parsed.taxCents);
+      setDiscountCents(parsed.discountCents ?? 0);
+      setHasDiscount(!!parsed.discountCents);
       // Don't auto-fill tip from the parser — auto-gratuity lines and OCR
       // misreads have charged friends for tips the creator never meant to
       // add. Start at 0 and let the user pick 15/18/20% or type a value.
@@ -144,6 +159,9 @@ function NewBillInner() {
     setItems((prev) =>
       prev.map((it) => (it.id === id ? { ...it, ...patch } : it)),
     );
+  }
+  function replaceItem(next: BillItem) {
+    setItems((prev) => prev.map((it) => (it.id === next.id ? next : it)));
   }
   function deleteItem(id: string) {
     setItems((prev) => prev.filter((x) => x.id !== id));
@@ -178,12 +196,16 @@ function NewBillInner() {
   }, [venmo, cashapp, zellePhone]);
 
   const hasPayment = !!(paymentMethods.venmo || paymentMethods.cashapp || paymentMethods.zellePhone);
+  const hasUnnamedAddOn = items.some((it) =>
+    it.modifiers?.some((m) => m.priceCents !== 0 && !m.name.trim()),
+  );
   // NB: we intentionally don't include `stage === "edit"` here — using the
   // state value inside a `const` assignment would narrow `stage` in the rest
   // of the function body, which confuses the JSX checks below.
   const canSave =
     items.length > 0 &&
-    items.every((it) => it.name.trim() && it.priceCents >= 0) &&
+    items.every((it) => it.name.trim() && it.priceCents > 0) &&
+    !hasUnnamedAddOn &&
     hasPayment;
   // First unmet condition, in the order a user would fix them.
   const saveBlocker = !canSave
@@ -191,12 +213,16 @@ function NewBillInner() {
       ? "Add at least one item."
       : items.some((it) => !it.name.trim())
         ? "Every item needs a name."
-        : !hasPayment
-          ? "Add at least one way to get paid — Venmo, Cash App or Zelle."
-          : null
+        : items.some((it) => it.priceCents <= 0)
+          ? "Every item needs a price."
+          : hasUnnamedAddOn
+            ? "Every add-on needs a name."
+            : !hasPayment
+              ? "Add at least one way to get paid — Venmo, Cash App or Zelle."
+              : null
     : null;
 
-  async function save() {
+  async function save(billTitle: string) {
     if (!user) return;
     setError(null);
     setStage("saving");
@@ -220,14 +246,22 @@ function NewBillInner() {
         creatorName: user.displayName ?? profile?.displayName ?? undefined,
         creatorPhotoURL: user.photoURL ?? profile?.photoURL ?? undefined,
         createdAt: Date.now(),
-        items,
+        title: billTitle,
+        // Drop add-ons left at $0; they don't change the price.
+        items: items.map((it) =>
+          priceItem(
+            it,
+            basePriceCents(it),
+            it.modifiers?.filter((m) => m.priceCents !== 0),
+          ),
+        ),
         subtotalCents,
         taxCents,
         tipCents,
+        ...(discountCents > 0 ? { discountCents } : {}),
         totalCents,
         paymentMethods,
       };
-      if (title.trim()) bill.title = title.trim();
 
       // Firestore rejects `undefined`, so strip missing optionals.
       if (!bill.creatorName) delete bill.creatorName;
@@ -297,12 +331,14 @@ function NewBillInner() {
 
         {stage === "parsing" && (
           <div className="mt-6 card flex min-h-[18rem] flex-col justify-center p-8 text-center">
-            <span className="mx-auto mb-4 block h-8 w-8 animate-spin rounded-full border-2 border-[color:var(--border)] border-t-[color:var(--color-accent)]" aria-hidden />
             <p className="font-display text-xl">Reading your receipt…</p>
             <p className="mt-2 text-sm text-[color:var(--muted)]">
-              This usually takes a couple seconds.
+              This usually takes a few seconds.
             </p>
-            {/* Ad shown while OpenAI processes the receipt */}
+            <div className="mt-6">
+              <ParseProgress />
+            </div>
+            {/* Ad shown while Gemini processes the receipt */}
             <AdSlot
               slot={process.env.NEXT_PUBLIC_AD_SLOT_PARSING ?? ""}
               format="auto"
@@ -318,7 +354,11 @@ function NewBillInner() {
                 <span className="text-sm font-medium">Title</span>
                 <input
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    setTitleConfirmed(true);
+                  }}
+                  maxLength={80}
                   placeholder="Dinner at Lucali"
                   className="mt-1"
                 />
@@ -388,8 +428,10 @@ function NewBillInner() {
                         placeholder="Item name"
                       />
                       <CentsInput
-                        cents={it.priceCents}
-                        onChange={(c) => updateItem(it.id, { priceCents: c })}
+                        cents={basePriceCents(it)}
+                        onChange={(c) =>
+                          replaceItem(priceItem(it, c, it.modifiers))
+                        }
                       />
                       <QuantityInput
                         value={it.quantity}
@@ -403,6 +445,9 @@ function NewBillInner() {
                       >
                         ×
                       </button>
+                    </div>
+                    <div className="hidden sm:block">
+                      <ModifierEditor item={it} onChange={replaceItem} />
                     </div>
 
                     {/* Mobile: stacked, labelled fields. Swipe left to remove. */}
@@ -427,9 +472,9 @@ function NewBillInner() {
                                 Price
                               </span>
                               <CentsInput
-                                cents={it.priceCents}
+                                cents={basePriceCents(it)}
                                 onChange={(c) =>
-                                  updateItem(it.id, { priceCents: c })
+                                  replaceItem(priceItem(it, c, it.modifiers))
                                 }
                               />
                             </label>
@@ -445,6 +490,7 @@ function NewBillInner() {
                               />
                             </label>
                           </div>
+                          <ModifierEditor item={it} onChange={replaceItem} />
                         </div>
                       </SwipeToDelete>
                     </div>
@@ -458,6 +504,17 @@ function NewBillInner() {
               </p>
 
               <div className="receipt-divider my-4" />
+
+              {hasDiscount && (
+                <label className="mb-4 flex items-center justify-between gap-4">
+                  <span className="text-sm">Discount (taken off everyone)</span>
+                  <CentsInput
+                    cents={discountCents}
+                    onChange={setDiscountCents}
+                    className="!w-28"
+                  />
+                </label>
+              )}
 
               <div className="grid grid-cols-2 gap-4">
                 <label className="block">
@@ -519,7 +576,7 @@ function NewBillInner() {
                 </span>
               </div>
               {receiptTotalCents !== null &&
-                Math.abs(receiptTotalCents - (subtotalCents + taxCents + receiptTipCents)) > 1 && (
+                Math.abs(receiptTotalCents - (subtotalCents - discountCents + taxCents + receiptTipCents)) > 1 && (
                   <p className="mt-1 text-right text-xs text-[color:var(--muted)]">
                     Receipt says {centsToDisplay(receiptTotalCents)}{receiptTipCents > 0 ? " incl. its printed tip" : " before tip"}
                     {" · "}
@@ -577,7 +634,10 @@ function NewBillInner() {
 
             <button
               type="button"
-              onClick={() => void save()}
+              onClick={() => {
+                if (titleConfirmed && title.trim()) void save(title.trim());
+                else setNamePromptOpen(true);
+              }}
               disabled={!canSave || stage === "saving"}
               className="btn btn-primary w-full"
             >
@@ -591,6 +651,29 @@ function NewBillInner() {
           </div>
         )}
       </section>
+
+      {namePromptOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Name your bill"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+        >
+          <div className="card w-full max-w-sm p-5">
+            <NameBillForm
+              initialName={title}
+              submitLabel="Create link"
+              onCancel={() => setNamePromptOpen(false)}
+              onSubmit={(name) => {
+                setTitle(name);
+                setTitleConfirmed(true);
+                setNamePromptOpen(false);
+                void save(name);
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {photoOpen && photoUrl && (
         // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions

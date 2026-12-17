@@ -62,10 +62,10 @@ export default function PrivacyPage() {
             <strong>Firebase</strong> (Google): authentication and database.
           </li>
           <li>
-            <strong>OpenAI</strong>: reads the receipt you upload and returns
-            structured line items. We send them the photo of the receipt;
-            per their API data policy, inputs aren't used to train their
-            models and are retained only briefly for abuse monitoring.
+            <strong>Gemini</strong> (Google): reads the receipt you upload and
+            returns structured line items. We send them the photo of the
+            receipt. Under their paid API terms, inputs aren't used to improve
+            their products and are logged only briefly to detect abuse.
           </li>
         </ul>
 

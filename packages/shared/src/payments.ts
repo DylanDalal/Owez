@@ -57,10 +57,56 @@ export function cashAppLink(opts: {
 }
 
 /**
- * Zelle has no deep link spec — the pragmatic fallback is sms: pre-filled with
- * "Sending you $X via Zelle at <phone>". Most users' banks let them Zelle by
- * phone number, so this at least tells them the number and amount.
+ * Zelle link: the same URL bank apps encode in their Zelle QR codes. It opens
+ * Zelle's own page, where the payer picks their bank (remembered next time) and
+ * is sent on to that bank with the recipient and amount attached.
+ *
+ * The format is undocumented. It was read from the validation code on
+ * enroll.zellepay.com in December 2026: `data` is base64 JSON, unknown fields
+ * are rejected, name is 1-50 chars, note is at most 200, and amount is a
+ * string with exactly two decimals. How much gets prefilled is up to the bank.
+ *
+ * Returns null when the phone isn't a US number, which is all Zelle supports.
  */
+export function zelleLink(opts: {
+  phone: string;
+  amountCents: number;
+  note: string;
+  creatorName?: string;
+}): string | null {
+  const token = opts.phone.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+  if (token.length !== 10) return null;
+  const json = JSON.stringify({
+    name: zelleText(opts.creatorName ?? "", 50) || token,
+    token,
+    action: "payment",
+    amount: centsToDollarString(opts.amountCents),
+    currency: "USD",
+    note: zelleText(opts.note, 200),
+  });
+  // btoa only takes Latin-1, so write anything past ASCII as a JSON escape.
+  const ascii = json.replace(
+    /[^\x00-\x7f]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  return `https://enroll.zellepay.com/qr-codes?data=${encodeURIComponent(btoa(ascii))}`;
+}
+
+/**
+ * Zelle's page rejects control characters and HTML-escapes & < > " ' before
+ * handing text to the bank, which would show up as "&amp;" in the memo.
+ */
+function zelleText(value: string, maxChars: number): string {
+  const clean = value
+    .replace(/'/g, "\u2019")
+    .replace(/&/g, "+")
+    .replace(/[<>"]/g, "")
+    .replace(/[^\p{L}\p{P}\p{N}\p{Z}\p{S}]+/gu, " ")
+    .trim();
+  return Array.from(clean).slice(0, maxChars).join("").trim();
+}
+
+/** Fallback for phone numbers zelleLink can't handle: a prefilled text. */
 export function zelleSmsFallback(opts: {
   phone: string;
   amountCents: number;
@@ -105,11 +151,18 @@ export function buildPayLinks(opts: {
     out.push({
       kind: "zelle",
       label: "Pay with Zelle",
-      url: zelleSmsFallback({
-        phone: opts.methods.zellePhone,
-        amountCents: opts.amountCents,
-        creatorName: opts.creatorName,
-      }),
+      url:
+        zelleLink({
+          phone: opts.methods.zellePhone,
+          amountCents: opts.amountCents,
+          note: opts.note,
+          creatorName: opts.creatorName,
+        }) ??
+        zelleSmsFallback({
+          phone: opts.methods.zellePhone,
+          amountCents: opts.amountCents,
+          creatorName: opts.creatorName,
+        }),
     });
   }
   return out;

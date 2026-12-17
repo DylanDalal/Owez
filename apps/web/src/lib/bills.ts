@@ -61,6 +61,15 @@ export async function updateBill(bill: Bill): Promise<void> {
   await setDoc(doc(db, "bills", bill.id), bill);
 }
 
+/** Rename a bill (creator only, enforced by rules). */
+export async function updateBillTitle(
+  billId: BillId,
+  title: string,
+): Promise<void> {
+  const { db } = getFirebase();
+  await updateDoc(doc(db, "bills", billId), { title });
+}
+
 export async function deleteBill(billId: BillId): Promise<void> {
   const { db } = getFirebase();
   await deleteDoc(doc(db, "bills", billId));
@@ -410,10 +419,14 @@ function fromFirestore(data: Record<string, unknown>): Bill {
         : undefined,
     createdAt,
     title: typeof data.title === "string" ? data.title : undefined,
-    items: Array.isArray(data.items) ? (data.items as Bill["items"]) : [],
+    // Older bills can contain $0 lines from before the parser dropped them.
+    items: Array.isArray(data.items)
+      ? (data.items as Bill["items"]).filter((it) => it.priceCents !== 0)
+      : [],
     subtotalCents: Number(data.subtotalCents ?? 0),
     taxCents: Number(data.taxCents ?? 0),
     tipCents: Number(data.tipCents ?? 0),
+    discountCents: Number(data.discountCents ?? 0),
     totalCents: Number(data.totalCents ?? 0),
     paymentMethods:
       (data.paymentMethods as Bill["paymentMethods"] | undefined) ?? {},

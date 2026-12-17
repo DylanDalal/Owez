@@ -1,6 +1,40 @@
 import type { ParsedReceipt } from "@owez/shared";
 import { getFirebase } from "./firebase";
 
+/** Plenty to read small print; phone photos are two to three times this. */
+const MAX_PHOTO_PX = 2000;
+
+/**
+ * Re-encode a photo as a smaller JPEG before upload. It keeps us clear of
+ * hosting body-size limits, speeds up slow connections, and drops the GPS
+ * location phones embed. Falls back to the original when the browser can't
+ * decode it (HEIC outside Safari), which the server converts instead.
+ */
+async function shrinkPhoto(file: File): Promise<File> {
+  try {
+    const bitmap = await createImageBitmap(file, {
+      imageOrientation: "from-image",
+    });
+    const scale = Math.min(1, MAX_PHOTO_PX / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    // JPEG has no transparency; without this, clear PNG areas turn black.
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.88),
+    );
+    return blob ? new File([blob], "receipt.jpg", { type: "image/jpeg" }) : file;
+  } catch {
+    return file;
+  }
+}
+
 /**
  * Client wrapper for POST /api/parse-receipt.
  *
@@ -17,7 +51,7 @@ export async function parseReceiptFile(file: File): Promise<ParsedReceipt> {
   const token = await user.getIdToken();
 
   const fd = new FormData();
-  fd.append("receipt", file);
+  fd.append("receipt", await shrinkPhoto(file));
 
   let res: Response;
   try {

@@ -41,7 +41,7 @@ import { centsToDisplay, colors } from "@/lib/format";
  *   4. Tap items to claim the next available unit (portions=1, splitInto=1).
  *   5. Tap a claimed item to remove your claim.
  *   6. Bottom bar shows live owed total and pay buttons that open Venmo /
- *      Cash App / SMS via Linking.openURL.
+ *      Cash App / Zelle's bank picker via Linking.openURL.
  */
 export default function MobileClaimPage() {
   const { billId } = useLocalSearchParams<{ billId: string }>();
@@ -284,6 +284,20 @@ export default function MobileClaimPage() {
                     )}
                     {item.name}
                   </Text>
+                  {item.modifiers?.map((m, i) => (
+                    <Text
+                      key={i}
+                      style={{
+                        color: colors.mutedInk,
+                        fontSize: 12,
+                        marginTop: 2,
+                        paddingLeft: 10,
+                      }}
+                    >
+                      {m.name} +{centsToDisplay(m.priceCents)}
+                      {item.quantity > 1 && " each"}
+                    </Text>
+                  ))}
                   {otherNames.length > 0 && (
                     <Text
                       style={{

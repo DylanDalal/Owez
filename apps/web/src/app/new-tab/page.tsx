@@ -137,10 +137,14 @@ function NewTabInner() {
             name: it.name,
             priceCents: it.priceCents,
             quantity: it.quantity || 1,
+            ...(it.modifiers ? { modifiers: it.modifiers } : {}),
           })),
           subtotalCents: receipt.parsed.subtotalCents,
           taxCents: receipt.parsed.taxCents,
           tipCents: receipt.parsed.tipCents,
+          ...(receipt.parsed.discountCents
+            ? { discountCents: receipt.parsed.discountCents }
+            : {}),
           totalCents: receipt.parsed.totalCents,
           paymentMethods,
           tabId, // Link to the tab

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { BillItem, UnitState } from "@owez/shared";
 import { initialsFromName } from "@owez/shared";
+import { ModifierList } from "@/components/ModifierList";
 import { centsToDisplay } from "@/lib/format";
 
 interface Props {
@@ -183,6 +184,12 @@ export function ItemDetailSheet({
             ✕
           </button>
         </div>
+
+        {item.modifiers && (
+          <div className="mt-3">
+            <ModifierList modifiers={item.modifiers} />
+          </div>
+        )}
 
         {/* Prompt when someone else already claimed the whole thing */}
         {otherClaim && unit.splitInto <= 1 && !myClaim && (

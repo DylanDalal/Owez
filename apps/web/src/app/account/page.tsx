@@ -113,6 +113,7 @@ function AccountInner() {
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={photoURL}
+                referrerPolicy="no-referrer"
                 alt=""
                 className="h-20 w-20 rounded-full border-2 border-[color:var(--color-accent)] object-cover"
               />

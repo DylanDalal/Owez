@@ -25,13 +25,13 @@ All three consume `@owez/shared` so the bill data model lives in exactly one pla
 |---|---|
 | Web + PWA | Next.js 15, Tailwind 4, deployed on Vercel |
 | iOS app | Expo SDK 52, expo-router |
-| Receipt parsing | [OpenAI Responses API](https://platform.openai.com/) — vision model (`gpt-4o-mini` by default) with a strict JSON schema |
+| Receipt parsing | [Gemini API](https://aistudio.google.com/docs) — `gemini-3.5-flash-lite` by default, falling back to `gemini-3.1-flash-lite`, constrained by a JSON schema |
 | Auth / DB | Firebase Spark plan (Auth + Firestore only — Storage is Blaze-only, so we skip saving receipt images) |
-| Payments | Deep links only — no processing (`venmo://`, `cash.app/$tag`, `sms:` for Zelle) |
+| Payments | Deep links only — no processing (`venmo://`, `cash.app/$tag`, Zelle's QR-code URL, which opens a bank picker) |
 
-Receipts are parsed by sending the image to a vision-capable OpenAI model constrained by a JSON schema, so the response maps directly onto `ParsedReceipt`. The `OPENAI_API_KEY` lives only on the Next.js server (`/api/parse-receipt`) — the Expo app posts images to that same route so the key never ships in the mobile bundle.
+Receipts are parsed by sending the image to a Gemini model constrained by a JSON schema, so the response maps directly onto `ParsedReceipt`. The `GEMINI_API_KEY` lives only on the Next.js server (`/api/parse-receipt`) — the Expo app posts images to that same route so the key never ships in the mobile bundle.
 
-### Keeping the OpenAI key from being abused
+### Keeping the Gemini key from being abused
 
 `/api/parse-receipt` spends real money per call, so it is locked down (see
 `apps/web/src/app/api/parse-receipt/route.ts`):
@@ -45,10 +45,13 @@ Receipts are parsed by sending the image to a vision-capable OpenAI model constr
   in-memory limits reset when a serverless instance recycles; set
   `FIREBASE_SERVICE_ACCOUNT_JSON` in production to make the daily cap durable
   (it's stored in `parseUsage/{uid}`, which clients can't read or write).
-- **Upload checks.** Max 10 MB, must sniff as JPEG/PNG/WEBP/GIF/HEIC, 45 s
-  upstream timeout, and upstream error bodies are never echoed to clients.
+- **Upload checks.** Max 10 MB, must sniff as JPEG/PNG/WEBP/HEIC, 25 s
+  timeout per model attempt, and upstream error bodies are never echoed to clients.
 - The web client wraps all of this in `lib/parse.ts`. `RECEIPT_PARSER_MOCK=true`
   returns a canned receipt in dev so the UI can be exercised without a key.
+- To try the real parser on a local image without signing in:
+  `cd apps/web && node --env-file=.env.local scripts/test-parse.mjs photo.jpg`
+  (Node 22.18+).
 
 The Firestore rules were tightened at the same time: documents can still be
 fetched by id (that's how share links work) but collections can no longer be
@@ -64,7 +67,7 @@ emulator (`node scripts/test-rules.mjs` from `apps/web` with the emulators up).
 - Node 20+ and pnpm 10+
 - Xcode (for iOS simulator) or Expo Go on your phone
 - A [Firebase project](https://console.firebase.google.com/) (Spark plan is fine)
-- An [OpenAI API key](https://platform.openai.com/api-keys)
+- A [Gemini API key](https://aistudio.google.com/apikey)
 
 ## First-time setup
 
@@ -75,7 +78,7 @@ pnpm build:shared
 
 # Web
 cp apps/web/.env.example apps/web/.env.local
-# …fill in OPENAI_API_KEY and NEXT_PUBLIC_FIREBASE_* values
+# …fill in GEMINI_API_KEY and NEXT_PUBLIC_FIREBASE_* values
 
 # Mobile
 cp apps/mobile/.env.example apps/mobile/.env.local
@@ -101,7 +104,7 @@ pnpm dev:mobile                # → opens Expo dev tools
 A few simulator-specific notes:
 
 - **No camera.** Use the "Choose from library" button on the `/new` screen. To add receipt images to the simulator, drag an image file from Finder onto the simulator window — it lands in the Photos app.
-- **Payment deep links.** `venmo.com` and `cash.app` links open in mobile Safari fine. `sms:` (Zelle) won't work because Messages isn't wired up in the sim — tapping it pops an alert with the URL instead of silently failing.
+- **Payment deep links.** `venmo.com`, `cash.app`, and Zelle (`enroll.zellepay.com`) links open in mobile Safari fine, but there are no bank apps in the sim for Zelle to hand off to. Non-US phone numbers fall back to `sms:`, which pops an alert with the URL.
 - **Auth persists across reloads.** Anonymous session is stored in AsyncStorage, so fast-refresh won't log you out.
 
 ### Running on a physical iPhone via Expo Go
@@ -131,14 +134,14 @@ firebase emulators:start --only auth,firestore
 With the emulators on, run the web app as
 `NEXT_PUBLIC_USE_FIREBASE_EMULATORS=true RECEIPT_PARSER_MOCK=true pnpm dev:web`
 to get fake Google accounts (the Auth emulator's sign-in popup lets you add any
-account) and canned receipt parsing with no OpenAI key. To play the "friend"
+account) and canned receipt parsing with no Gemini key. To play the "friend"
 role in the same browser, open the share link on `http://127.0.0.1:3000` —
 it's a different origin from `localhost`, so it gets its own anonymous session.
 
 ## Build order (MVP)
 
 1. ✅ Monorepo scaffold
-2. ✅ Receipt parse pipeline (OpenAI vision + JSON schema)
+2. ✅ Receipt parse pipeline (Gemini vision + JSON schema)
 3. ✅ Firebase Auth (Google for creators, anonymous for friends)
 4. ✅ Firestore write flow: parse → edit → save → share link
 5. ✅ `/b/[billId]` public claim page with live item totals and pay buttons
